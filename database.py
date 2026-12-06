@@ -248,3 +248,30 @@ def quiz_rows(db_file, school_id=None):
     return query_all(
         db_file, "SELECT * FROM quiz_results WHERE school_id = ?", (school_id,)
     )
+
+
+# STAFF TABS FUNCTIONS
+
+
+def status_report(db_file):
+    """Return how many schools and students are in each status."""
+    sql = (
+        "SELECT status, COUNT(*) AS schools, SUM(students_served) AS students "
+        "FROM schools GROUP BY status ORDER BY status"
+    )
+    return query_all(db_file, sql)
+
+
+def set_students_served(db_file, school_id, students_served):
+    """Set how many students one school serves."""
+    change(
+        db_file,
+        "UPDATE schools SET students_served = ? WHERE school_id = ?",
+        (students_served, school_id),
+    )
+
+
+def school_ids(db_file):
+    """Return all school IDs, for the dropdown."""
+    rows = query_all(db_file, "SELECT school_id FROM schools ORDER BY school_id")
+    return [row["school_id"] for row in rows]

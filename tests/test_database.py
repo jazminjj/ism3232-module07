@@ -65,3 +65,28 @@ def test_reject_changes_nothing_and_cannot_be_approved_later(tmp_path):
     assert database.approve_request(db_file, 1) == "Request 1 is already rejected."
     assert database.find_school(db_file, "S100")["status"] == "active"
     assert database.waiting_requests(db_file) == []
+
+
+def test_status_report_counts_schools(tmp_path):
+    db_file = make_db(tmp_path)
+    report = database.status_report(db_file)
+    assert report == [
+        {"status": "active", "schools": 3, "students": 190},
+        {"status": "paused", "schools": 1, "students": 30},
+        {"status": "pipeline", "schools": 2, "students": 0},
+    ]
+
+
+def test_set_students_served(tmp_path):
+    db_file = make_db(tmp_path)
+    database.set_students_served(db_file, "S104", 25)
+    assert database.find_school(db_file, "S104")["students_served"] == 25
+
+
+def test_set_students_served_leaves_other_rows_alone(tmp_path):
+    db_file = make_db(tmp_path)
+    database.set_students_served(db_file, "S104", 25)
+    other = database.find_school(db_file, "S101")
+    assert other["students_served"] == 85
+    assert other["status"] == "active"
+    assert database.find_school(db_file, "S105")["students_served"] == 0

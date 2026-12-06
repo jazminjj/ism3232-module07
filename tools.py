@@ -78,9 +78,8 @@ class DoGoodTools:
         for word in self.words(school_id).upper().split():
             if word.startswith("S") and word[1:].isdigit():
                 wanted = word
-        if wanted is not None:
-            if database.find_school(self.db_file, wanted) is None:
-                return f"School {wanted} was not found."
+        if wanted is not None and database.find_school(self.db_file, wanted) is None:
+            return f"School {wanted} was not found."
 
         scores = {}
         for row in database.quiz_rows(self.db_file, wanted):
@@ -288,10 +287,10 @@ class DoGoodTools:
             elif len(parts) == 2 and len(parts[0]) == 4:
                 if parts[0].isdecimal() and parts[1].isdecimal():
                     year, month = int(parts[0]), int(parts[1])
-            elif word in MONTHS:
-                # "may" is also an ordinary word, so it needs a year or "in".
-                if word != "may" or " in may " in said or " may 2" in said:
-                    month = MONTHS.index(word) + 1
+            elif word in MONTHS and (
+                word != "may" or " in may " in said or " may 2" in said
+            ):
+                month = MONTHS.index(word) + 1
 
         if " last month " in said:
             previous = self.today.replace(day=1) - timedelta(days=1)
