@@ -2,6 +2,7 @@
 # Author: jazmin joseph
 
 import sqlite3
+from datetime import date
 
 
 def query_all(db_file, sql, values=()):
@@ -39,6 +40,22 @@ def create_tables(db_file):
     conn.executescript(script)
     conn.commit()
     conn.close()
+
+
+def reset_database(db_file):
+    """Delete all eight tables, then build them again from schema.sql."""
+    conn = sqlite3.connect(db_file)
+    conn.execute("DROP TABLE IF EXISTS teaching")
+    conn.execute("DROP TABLE IF EXISTS instructors")
+    conn.execute("DROP TABLE IF EXISTS grants")
+    conn.execute("DROP TABLE IF EXISTS change_requests")
+    conn.execute("DROP TABLE IF EXISTS quiz_results")
+    conn.execute("DROP TABLE IF EXISTS schools")
+    conn.execute("DROP TABLE IF EXISTS donations")
+    conn.execute("DROP TABLE IF EXISTS donors")
+    conn.commit()
+    conn.close()
+    create_tables(db_file)
 
 
 # LOOKUP FUNCTIONS
@@ -250,7 +267,7 @@ def quiz_rows(db_file, school_id=None):
     )
 
 
-# STAFF TABS FUNCTIONS
+# STAFF TAB FUNCTIONS
 
 
 def status_report(db_file):
@@ -275,3 +292,243 @@ def school_ids(db_file):
     """Return all school IDs, for the dropdown."""
     rows = query_all(db_file, "SELECT school_id FROM schools ORDER BY school_id")
     return [row["school_id"] for row in rows]
+
+
+# DASHBOARD FUNCTIONS
+
+
+def funding_by_month(db_file, year):
+    """Return the total donated in each month of one year."""
+    return query_all(
+        db_file,
+        """
+        SELECT substr(gift_date, 1, 7) AS month, SUM(amount) AS total
+        FROM donations
+        WHERE gift_date BETWEEN ? AND ?
+        GROUP BY month
+        ORDER BY month
+        """,
+        (f"{year}-01-01", f"{year}-12-31"),
+    )
+
+
+def quiz_pre_post(db_file):
+    """Return the pre and post class averages for each school and lab."""
+    return query_all(
+        db_file,
+        """
+        SELECT school_id || ' ' || lab_name AS lab,
+               MAX(CASE WHEN quiz_type = 'pre' THEN avg_score END) AS pre,
+               MAX(CASE WHEN quiz_type = 'post' THEN avg_score END) AS post
+        FROM quiz_results
+        GROUP BY school_id, lab_name
+        ORDER BY school_id
+        """,
+    )
+
+
+def average_quiz_gain(db_file):
+    """Return the average post minus pre score across labs, or 0 if none."""
+    gains = []
+    for row in quiz_pre_post(db_file):
+        if row["pre"] is not None and row["post"] is not None:
+            gains.append(row["post"] - row["pre"])
+    if gains == []:
+        return 0
+    return sum(gains) / len(gains)
+
+
+# ADDING REAL RECORDS
+
+DONOR_TYPES = ["foundation", "corporate", "individual"]
+GIFT_TYPES = ["grant", "sponsorship", "individual"]
+GRANT_STAGES = ["idea", "drafting", "submitted", "awarded", "declined"]
+OPEN_STAGES = ["idea", "drafting"]
+
+
+def next_id(db_file, table, column, prefix):
+    """Return the next free ID for a table, such as D106 after D105."""
+    biggest = 99
+    for row in query_all(db_file, f"SELECT {column} FROM {table}"):
+        number = row[column][len(prefix) :]
+        if number.isdecimal():
+            biggest = max(biggest, int(number))
+    return f"{prefix}{biggest + 1}"
+
+
+def good_date(text):
+    """Return True if text is a real date written like 2026-12-31."""
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return len(text) == 10
+
+
+def add_donor(db_file, name, donor_type):
+    """Add one donor and return a message."""
+    name = name.strip()
+    if name == "":
+        return "Not added: the donor needs a name."
+    if donor_type not in DONOR_TYPES:
+        return "Not added: the type must be foundation, corporate or individual."
+    if name.lower() in donor_names(db_file):
+        return f"Not added: there is already a donor named {name}."
+    donor_id = next_id(db_file, "donors", "donor_id", "D")
+    change(
+        db_file,
+        "INSERT INTO donors (donor_id, name, donor_type, status) "
+        "VALUES (?, ?, ?, 'active')",
+        (donor_id, name, donor_type),
+    )
+    return f"Donor {donor_id} added."
+
+
+def add_donation(db_file, donor_id, amount, gift_date, gift_type):
+    """Add one donation and return a message."""
+    if find_donor(db_file, donor_id) is None:
+        return f"Not added: donor {donor_id} was not found."
+    if amount <= 0:
+        return "Not added: the amount must be more than zero."
+    if not good_date(gift_date):
+        return "Not added: the date must look like 2026-12-31."
+    if gift_type not in GIFT_TYPES:
+        return "Not added: the type must be grant, sponsorship or individual."
+    donation_id = next_id(db_file, "donations", "donation_id", "G")
+    change(
+        db_file,
+        "INSERT INTO donations (donation_id, donor_id, amount, gift_date, gift_type) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (donation_id, donor_id, amount, gift_date, gift_type),
+    )
+    return f"Donation {donation_id} added."
+
+
+# GRANTS
+
+
+def all_grants(db_file):
+    """Return all grants."""
+    return query_all(db_file, "SELECT * FROM grants ORDER BY deadline")
+
+
+def add_grant(db_file, funder, program, amount, deadline, stage="idea"):
+    """Add one grant to the pipeline and return a message."""
+    funder = funder.strip()
+    program = program.strip()
+    if funder == "" or program == "":
+        return "Not added: the grant needs a funder and a program."
+    if amount < 0:
+        return "Not added: the amount cannot be negative."
+    if not good_date(deadline):
+        return "Not added: the deadline must look like 2026-12-31."
+    if stage not in GRANT_STAGES:
+        return "Not added: the stage must be one of " + ", ".join(GRANT_STAGES) + "."
+    grant_id = next_id(db_file, "grants", "grant_id", "GR")
+    change(
+        db_file,
+        "INSERT INTO grants (grant_id, funder, program, amount_requested, "
+        "deadline, stage) VALUES (?, ?, ?, ?, ?, ?)",
+        (grant_id, funder, program, amount, deadline, stage),
+    )
+    return f"Grant {grant_id} added."
+
+
+def set_grant_stage(db_file, grant_id, stage):
+    """Move one grant to a new stage and return a message."""
+    row = query_one(db_file, "SELECT * FROM grants WHERE grant_id = ?", (grant_id,))
+    if row is None:
+        return f"Not changed: grant {grant_id} was not found."
+    if stage not in GRANT_STAGES:
+        return "Not changed: the stage must be one of " + ", ".join(GRANT_STAGES) + "."
+    change(db_file, "UPDATE grants SET stage = ? WHERE grant_id = ?", (stage, grant_id))
+    return f"Grant {grant_id} is now {stage}."
+
+
+def open_grants(db_file, today):
+    """Return grants still being worked on, with days left until the deadline."""
+    return query_all(
+        db_file,
+        """
+        SELECT grant_id, funder, program, amount_requested, deadline, stage,
+               CAST(julianday(deadline) - julianday(?) AS INTEGER) AS days_left
+        FROM grants
+        WHERE stage IN ('idea', 'drafting')
+        ORDER BY deadline
+        """,
+        (today,),
+    )
+
+
+def grant_pipeline(db_file):
+    """Return how many grants and how much money sit in each stage."""
+    return query_all(
+        db_file,
+        "SELECT stage, COUNT(*) AS grants, SUM(amount_requested) AS amount "
+        "FROM grants GROUP BY stage ORDER BY stage",
+    )
+
+
+# ENGINEERS AND SCHOOLS
+
+
+def all_instructors(db_file):
+    """Return all instructors."""
+    return query_all(db_file, "SELECT * FROM instructors ORDER BY name")
+
+
+def add_instructor(db_file, name, role="engineer"):
+    """Add one instructor and return a message."""
+    name = name.strip()
+    if name == "":
+        return "Not added: the engineer needs a name."
+    for row in all_instructors(db_file):
+        if row["name"].lower() == name.lower():
+            return f"Not added: there is already an engineer named {name}."
+    instructor_id = next_id(db_file, "instructors", "instructor_id", "E")
+    change(
+        db_file,
+        "INSERT INTO instructors (instructor_id, name, role, status) "
+        "VALUES (?, ?, ?, 'active')",
+        (instructor_id, name, role),
+    )
+    return f"Engineer {instructor_id} added."
+
+
+def assign_instructor(db_file, school_id, instructor_id):
+    """Assign one instructor to one school and return a message."""
+    if find_school(db_file, school_id) is None:
+        return f"Not assigned: school {school_id} was not found."
+    row = query_one(
+        db_file, "SELECT * FROM instructors WHERE instructor_id = ?", (instructor_id,)
+    )
+    if row is None:
+        return f"Not assigned: engineer {instructor_id} was not found."
+    already = query_one(
+        db_file,
+        "SELECT * FROM teaching WHERE school_id = ? AND instructor_id = ?",
+        (school_id, instructor_id),
+    )
+    if already is not None:
+        return f"Not assigned: {row['name']} already teaches at {school_id}."
+    change(
+        db_file,
+        "INSERT INTO teaching (school_id, instructor_id) VALUES (?, ?)",
+        (school_id, instructor_id),
+    )
+    return f"{row['name']} now teaches at {school_id}."
+
+
+def teaching_list(db_file):
+    """Return every school with the engineers who teach there (None if nobody)."""
+    return query_all(
+        db_file,
+        """
+        SELECT schools.school_id, schools.name AS school,
+               instructors.name AS engineer
+        FROM schools
+        LEFT JOIN teaching ON schools.school_id = teaching.school_id
+        LEFT JOIN instructors ON teaching.instructor_id = instructors.instructor_id
+        ORDER BY schools.school_id, instructors.name
+        """,
+    )

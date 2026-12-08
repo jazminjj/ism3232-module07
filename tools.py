@@ -1,5 +1,5 @@
 # tools.py
-# Author: Jazmin Joseph
+# Author: jazmin joseph
 
 from datetime import date, timedelta
 
@@ -34,6 +34,8 @@ class DoGoodTools:
             self.funding_summary,
             self.school_reach,
             self.quiz_progress,
+            self.grant_deadlines,
+            self.who_teaches,
             self.look_up_donor,
             self.look_up_donation,
             self.look_up_quiz_result,
@@ -96,6 +98,75 @@ class DoGoodTools:
                 )
         if lines == []:
             return "No matching pre and post quiz results were found."
+        return "\n".join(lines)
+
+    def grant_deadlines(self, period=""):
+        """List the grants still being worked on, soonest deadline first.
+
+        Args:
+            period: Optional words such as next week or next month. Leave empty
+                for every open grant.
+        """
+        said = self.words(period)
+        limit = None
+        if " week " in said:
+            limit = 7
+        elif " month " in said:
+            limit = 30
+
+        lines = []
+        for row in database.open_grants(self.db_file, self.today.isoformat()):
+            days = row["days_left"]
+            if limit is not None and days > limit:
+                continue
+            if days < 0:
+                when = f"OVERDUE by {-days} day(s)"
+            else:
+                when = f"{days} day(s) left"
+            lines.append(
+                f"{row['grant_id']} {row['funder']} ({row['program']}): "
+                f"${row['amount_requested']:,.0f} due {row['deadline']}, "
+                f"{when}, stage {row['stage']}."
+            )
+        if lines == []:
+            return "No open grants have a deadline in that time."
+        return "\n".join(lines)
+
+    def who_teaches(self, school_id=""):
+        """Say which engineers teach at one school, or at every school.
+
+        Args:
+            school_id: A school ID or name, such as S100. Leave empty for all.
+        """
+        said = self.words(school_id)
+        wanted = None
+        for school in database.all_schools(self.db_file):
+            if school["school_id"].lower() in said.split():
+                wanted = school["school_id"]
+            if " " + school["name"].lower() + " " in said:
+                wanted = school["school_id"]
+        if wanted is None:
+            for word in said.split():
+                if word.startswith("s") and word[1:].isdecimal():
+                    return f"School {word.upper()} was not found."
+
+        engineers = {}
+        names = {}
+        for row in database.teaching_list(self.db_file):
+            names[row["school_id"]] = row["school"]
+            engineers.setdefault(row["school_id"], [])
+            if row["engineer"] is not None:
+                engineers[row["school_id"]].append(row["engineer"])
+
+        only_empty = " no " in said or " without " in said or "unassigned" in said
+        lines = []
+        for school, people in engineers.items():
+            if wanted is not None and school != wanted:
+                continue
+            if only_empty and people != []:
+                continue
+            who = ", ".join(people) if people else "no engineer assigned"
+            lines.append(f"{school} {names[school]}: {who}.")
         return "\n".join(lines)
 
     # LOOKUP TOOLS
@@ -248,6 +319,15 @@ class DoGoodTools:
                 return "The value period is missing."
             return self.funding_summary(period)
 
+        if name == "grant_deadlines":
+            return self.grant_deadlines(self.clean(arguments, "period"))
+
+        if name == "who_teaches":
+            school_id = self.clean(arguments, "school_id")
+            if school_id != "" and not self.customer_said(history, school_id):
+                return "The user has not given that school ID."
+            return self.who_teaches(school_id)
+
         if name == "school_reach":
             return self.school_reach()
 
@@ -290,6 +370,7 @@ class DoGoodTools:
             elif word in MONTHS and (
                 word != "may" or " in may " in said or " may 2" in said
             ):
+                # "may" is also an ordinary word, so it needs a year or "in".
                 month = MONTHS.index(word) + 1
 
         if " last month " in said:

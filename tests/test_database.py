@@ -1,6 +1,3 @@
-# test_database.py
-# Author: Jazmin Joseph
-
 import database
 
 
@@ -90,3 +87,132 @@ def test_set_students_served_leaves_other_rows_alone(tmp_path):
     assert other["students_served"] == 85
     assert other["status"] == "active"
     assert database.find_school(db_file, "S105")["students_served"] == 0
+
+
+def test_funding_by_month_totals_each_month(tmp_path):
+    db_file = make_db(tmp_path)
+    assert database.funding_by_month(db_file, 2026) == [
+        {"month": "2026-03", "total": 15000.0},
+        {"month": "2026-09", "total": 5000.0},
+        {"month": "2026-10", "total": 35250.0},
+        {"month": "2026-11", "total": 100.0},
+    ]
+    assert database.funding_by_month(db_file, 2024) == []
+
+
+def test_quiz_pre_post_pairs_each_lab(tmp_path):
+    db_file = make_db(tmp_path)
+    rows = database.quiz_pre_post(db_file)
+    assert rows[0] == {"lab": "S100 Intro to Coding", "pre": 48.0, "post": 71.5}
+    assert len(rows) == 3
+
+
+def test_average_quiz_gain(tmp_path):
+    db_file = make_db(tmp_path)
+    assert round(database.average_quiz_gain(db_file), 1) == 22.5
+
+
+def test_reset_database_restores_the_sample_rows(tmp_path):
+    db_file = make_db(tmp_path)
+    database.add_change_request(db_file, "S100", "paused")
+    database.approve_request(db_file, 1)
+    database.add_donor(db_file, "New Donor", "individual")
+    database.reset_database(db_file)
+    assert database.find_school(db_file, "S100")["status"] == "active"
+    assert database.waiting_requests(db_file) == []
+    assert len(database.all_donors(db_file)) == 6
+
+
+def test_add_donation_gets_the_next_id_and_counts_in_totals(tmp_path):
+    db_file = make_db(tmp_path)
+    assert database.add_donation(db_file, "D105", 400, "2026-12-01", "individual") == (
+        "Donation G1008 added."
+    )
+    assert database.find_donation(db_file, "G1008")["amount"] == 400
+    assert database.donor_totals(db_file, "D105")[0]["total_donated"] == 500
+
+
+def test_add_donation_refuses_bad_values(tmp_path):
+    db_file = make_db(tmp_path)
+    assert database.add_donation(db_file, "D999", 50, "2026-12-01", "grant").startswith(
+        "Not added"
+    )
+    assert database.add_donation(db_file, "D100", 0, "2026-12-01", "grant").startswith(
+        "Not added"
+    )
+    assert database.add_donation(db_file, "D100", 50, "12/01/2026", "grant").startswith(
+        "Not added"
+    )
+    assert database.add_donation(db_file, "D100", 50, "2026-12-01", "gift").startswith(
+        "Not added"
+    )
+    assert len(database.all_donations(db_file)) == 7
+
+
+def test_add_donor_refuses_a_duplicate_name(tmp_path):
+    db_file = make_db(tmp_path)
+    assert database.add_donor(db_file, "New Donor", "foundation") == "Donor D106 added."
+    assert database.add_donor(db_file, "new donor", "foundation").startswith(
+        "Not added"
+    )
+    assert database.add_donor(db_file, " ", "foundation").startswith("Not added")
+
+
+def test_open_grants_count_the_days_left(tmp_path):
+    db_file = make_db(tmp_path)
+    rows = database.open_grants(db_file, "2026-12-07")
+    assert [row["grant_id"] for row in rows] == ["GR100", "GR101"]
+    assert rows[0]["days_left"] == 13
+
+
+def test_overdue_grants_have_negative_days_and_stage_changes_remove_them(tmp_path):
+    db_file = make_db(tmp_path)
+    assert database.add_grant(db_file, "Late Fund", "Robotics", 500, "2026-12-01") == (
+        "Grant GR104 added."
+    )
+    first = database.open_grants(db_file, "2026-12-07")[0]
+    assert first["grant_id"] == "GR104"
+    assert first["days_left"] == -6
+    assert database.set_grant_stage(db_file, "GR104", "submitted") == (
+        "Grant GR104 is now submitted."
+    )
+    ids = [row["grant_id"] for row in database.open_grants(db_file, "2026-12-07")]
+    assert "GR104" not in ids
+
+
+def test_grant_pipeline_totals_each_stage(tmp_path):
+    db_file = make_db(tmp_path)
+    report = database.grant_pipeline(db_file)
+    assert {"stage": "awarded", "grants": 1, "amount": 5000.0} in report
+    assert {"stage": "drafting", "grants": 1, "amount": 30000.0} in report
+
+
+def test_teaching_list_shows_schools_with_no_engineer(tmp_path):
+    db_file = make_db(tmp_path)
+    rows = database.teaching_list(db_file)
+    assert rows[0] == {
+        "school_id": "S100",
+        "school": "Sample Elementary",
+        "engineer": "Sample Engineer",
+    }
+    s103 = [row for row in rows if row["school_id"] == "S103"]
+    assert s103 == [
+        {"school_id": "S103", "school": "Oakwood Academy", "engineer": None}
+    ]
+
+
+def test_assign_instructor_adds_once_and_checks_ids(tmp_path):
+    db_file = make_db(tmp_path)
+    assert database.assign_instructor(db_file, "S103", "E100") == (
+        "Sample Engineer now teaches at S103."
+    )
+    assert database.assign_instructor(db_file, "S103", "E100").startswith(
+        "Not assigned"
+    )
+    assert database.assign_instructor(db_file, "S999", "E100").startswith(
+        "Not assigned"
+    )
+    assert database.assign_instructor(db_file, "S103", "E999").startswith(
+        "Not assigned"
+    )
+    assert database.add_instructor(db_file, "New Engineer") == "Engineer E102 added."

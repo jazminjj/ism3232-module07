@@ -69,3 +69,40 @@ CREATE TABLE IF NOT EXISTS change_requests (
     new_value TEXT NOT NULL,
     status    TEXT NOT NULL DEFAULT 'waiting'
 );
+
+CREATE TABLE IF NOT EXISTS grants (
+    grant_id         TEXT PRIMARY KEY,
+    funder           TEXT NOT NULL,
+    program          TEXT NOT NULL,
+    amount_requested REAL NOT NULL,
+    deadline         TEXT NOT NULL,
+    stage            TEXT NOT NULL
+);
+
+INSERT OR IGNORE INTO grants (grant_id, funder, program, amount_requested, deadline, stage) VALUES
+    ('GR100', 'Sample Foundation',      'STEAM Labs',        30000.00, '2026-12-20', 'drafting'),
+    ('GR101', 'Bayview Community Fund', 'Education Support', 10000.00, '2027-01-15', 'idea'),
+    ('GR102', 'Tech Forward Corp',      'Robotics',          15000.00, '2026-11-01', 'submitted'),
+    ('GR103', 'Greenway Credit Union',  'Financial Literacy', 5000.00, '2026-09-30', 'awarded');
+
+CREATE TABLE IF NOT EXISTS instructors (
+    instructor_id TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    role          TEXT NOT NULL,
+    status        TEXT NOT NULL
+);
+
+INSERT OR IGNORE INTO instructors (instructor_id, name, role, status) VALUES
+    ('E100', 'Sample Engineer',        'engineer', 'active'),
+    ('E101', 'Second Sample Engineer', 'engineer', 'active');
+
+CREATE TABLE IF NOT EXISTS teaching (
+    school_id     TEXT NOT NULL,
+    instructor_id TEXT NOT NULL,
+    PRIMARY KEY (school_id, instructor_id)
+);
+
+INSERT OR IGNORE INTO teaching (school_id, instructor_id) VALUES
+    ('S100', 'E100'),
+    ('S101', 'E100'),
+    ('S102', 'E101');

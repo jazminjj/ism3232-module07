@@ -1,5 +1,5 @@
 # keyword_model.py
-# Jazmin Joseph
+# Author: jazmin joseph
 
 
 class KeywordModel:
@@ -19,6 +19,39 @@ class KeywordModel:
         if "request" in words and any(word.isdecimal() for word in words):
             return {"tool": "check_request", "arguments": {"number": sentence}}
 
+        # Topics only staff may handle are handed off before anything else.
+        handoff_words = ["tax", "audit", "990", "legal", "lawsuit", "student name"]
+        if any(word in text for word in handoff_words):
+            return {
+                "text": "I can't help with that. A human agent will follow up with you."
+            }
+
+        # A short follow-up such as "S100" or "paused" continues a change
+        # the user started earlier in the chat.
+        user_texts = [m["content"].lower() for m in history if m["role"] == "user"]
+        statuses = ["active", "paused", "pipeline"]
+        only_details = all(self.find_id([w], "s") or w in statuses for w in words)
+        started = any("change" in t and "status" in t for t in user_texts[:-1])
+        if started and only_details:
+            all_words = []
+            for t in user_texts:
+                all_words += [w.strip("?.!,#") for w in t.split()]
+            school_id = self.find_id(all_words, "s")
+            new_status = ""
+            for status in statuses:
+                if status in all_words:
+                    new_status = status
+            if school_id and new_status:
+                return {
+                    "tool": "request_status_change",
+                    "arguments": {"school_id": school_id, "new_status": new_status},
+                }
+            if school_id:
+                return {
+                    "text": "What should the new status be: active, paused or pipeline?"
+                }
+            return {"text": "Which school ID do you want to change?"}
+
         asks_for_change = any(
             word in words for word in ["change", "set", "mark", "update"]
         )
@@ -34,13 +67,22 @@ class KeywordModel:
                     "tool": "request_status_change",
                     "arguments": {"school_id": school_id, "new_status": new_status},
                 }
+            if "status" in words:
+                return {"text": "Which school ID do you want to change?"}
+
+        if "grant" in text or "deadline" in text:
+            return {"tool": "grant_deadlines", "arguments": {"period": sentence}}
+        teach_words = ["teach", "engineer", "instructor"]
+        if any(word in text for word in teach_words):
+            return {"tool": "who_teaches", "arguments": {"school_id": sentence}}
 
         if self.find_id(words, "q"):
             return {
                 "tool": "look_up_quiz_result",
                 "arguments": {"result_id": sentence},
             }
-        if "quiz" in text or "score" in text:
+        quiz_words = ["quiz", "score", "improve", "steam lab"]
+        if any(word in text for word in quiz_words):
             school_id = self.find_id(words, "s")
             return {"tool": "quiz_progress", "arguments": {"school_id": school_id}}
         if self.find_id(words, "g"):
