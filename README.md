@@ -1,6 +1,6 @@
 # Do Good 4-1 Support Agent
 
-Demo Video Link:
+[![Demo video](https://img.youtube.com/vi/-0dR5ErBR5c/0.jpg)](https://www.youtube.com/watch?v=-0dR5ErBR5c)
 
 ## What it does
 This app gives the president of Do Good 4-1 one place to see and track how the organization is doing and to ask any questions.
